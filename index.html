@@ -1587,7 +1587,11 @@ function secCfg() {
     '<small>Foto yang banyak membuat file besar dan prosesnya lebih lama.</small></div>' +
     '<div class="fg"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bkRahasia"> Sertakan password admin dan PIN presensi</label>' +
     '<small>Jika dicentang, password terbaca langsung di dalam file. Simpan file di tempat yang aman.</small></div>' +
-    '<button type="button" class="btn" data-act="backup"' + (A.bkBusy ? ' disabled' : '') + '>' + (A.bkBusy ? 'Backup sedang berjalan…' : 'Unduh backup JSON') + '</button></section>';
+    '<button type="button" class="btn" data-act="backup"' + (A.bkBusy ? ' disabled' : '') + '>' + (A.bkBusy ? 'Proses sedang berjalan…' : 'Export file JSON') + '</button></section>' +
+    '<section class="sbox"><h3>Pulihkan dari backup</h3>' +
+    '<p class="meta">Upload file JSON hasil export. Data web saat ini akan <b>diganti</b> dengan isi file. Salinan spreadsheet dibuat otomatis di Google Drive sebelum diganti.</p>' +
+    '<input type="file" id="rsFile" accept=".json,application/json" hidden>' +
+    '<button type="button" class="btn" data-act="restore"' + (A.bkBusy ? ' disabled' : '') + '>' + (A.bkBusy ? 'Proses sedang berjalan…' : 'Upload file JSON') + '</button></section>';
 }
 /* kumpulkan semua tautan gambar: kolom gambar, gambar di dalam teks/HTML, dan tautan Drive */
 function backupTautan(data, denganFoto) {
@@ -1637,6 +1641,47 @@ function backupUnduh(btn) {
     setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
     toast('Backup diunduh: ' + (d.gambar.length - gagal) + ' gambar' + (gagal ? ', ' + gagal + ' gagal diambil.' : '.'), gagal ? 1 : 0);
   }).catch(function () {}).then(function () { A.bkBusy = false; if (A.sec === 'cfg' && !$('#admin').hidden) adminRender(); });
+}
+function pulihkan(file) {
+  if (A.bkBusy) return;
+  var r = new FileReader();
+  r.onerror = function () { toast('File tidak dapat dibaca.', 1); };
+  r.onload = function () {
+    var d;
+    try { d = JSON.parse(r.result); } catch (e) { toast('File bukan JSON yang valid.', 1); return; }
+    if (!d || d.aplikasi !== 'Web Profil Usaha' || d.format !== 1 || !d.data) { toast('Ini bukan file backup aplikasi ini.', 1); return; }
+    var isi = Object.keys(d.data).map(function (k) { return esc(k) + ': <b>' + (d.data[k] || []).length + '</b>'; }).join(', ');
+    ask({judul: 'Pulihkan backup ini?', html: 'Dibuat ' + esc(String(d.dibuat).slice(0, 19).replace('T', ' ')) + '<br>' + isi + '<br>Data sekarang akan diganti.', ya: 'Ya, pulihkan'}).then(function (y) {
+      if (y) jalankanPulih(d);
+    });
+  };
+  r.readAsText(file);
+}
+function jalankanPulih(d) {
+  var gambar = (d.gambar || []).filter(function (g) { return g && g.base64; }), peta = {}, gagal = 0, folder = '';
+  (d.data.Settings || []).forEach(function (s) { if (s.key === 'folder_gambar') folder = s.value; });
+  A.bkBusy = true; adminRender();
+  function label(t) { var b = $('#ac [data-act="restore"]'); if (b) b.textContent = t; }
+  function unggah(i) {
+    if (i >= gambar.length) return Promise.resolve();
+    label('Gambar ' + (i + 1) + ' dari ' + gambar.length + '…');
+    return adm('restoreGambar', {g: gambar[i], folder: folder}).then(function (x) { if (x.url) peta[x.id] = x.url; }, function (e) {
+      if (/Sesi|Aksi tidak dikenal/.test(msg(e))) throw e;
+      gagal++;
+    }).then(function () { return unggah(i + 1); });
+  }
+  guard(unggah(0).then(function () {
+    label('Menulis data…');
+    return adm('restore', {data: d.data, peta: peta});
+  }).catch(function (e) {
+    throw msg(e) === 'Aksi tidak dikenal.' ? new Error('Server belum diperbarui. Pasang Code.js terbaru lalu deploy versi baru.') : e;
+  })).then(function (h) {
+    cclear(); A.bkBusy = false;
+    var catatan = (gagal ? ' ' + gagal + ' gambar gagal diunggah.' : '') + (h.tanpaPin ? ' ' + h.tanpaPin + ' akun siswa belum punya password, atur ulang di Presensi.' : '');
+    toast('Data berhasil dipulihkan.' + catatan, catatan ? 1 : 0);
+    if (h.masukLagi) { tok(null); closeAdmin(); showLogin(); return; }
+    return guard(adm('adminData')).then(function (x) { A.d = x; A.p = null; A.pd = null; A.ts = {}; adminRender(); });
+  }).catch(function () {}).then(function () { if (A.bkBusy) { A.bkBusy = false; if (A.sec === 'cfg' && !$('#admin').hidden) adminRender(); } });
 }
 function secAcc() {
   return '<div class="ph2"><h2>Akun</h2></div><p class="meta">Masuk sebagai <b>' + esc(A.d.username) + '</b></p><form data-form="acc" autocomplete="off">' +
@@ -1964,6 +2009,7 @@ $('#ac').addEventListener('click', function (e) {
     return;
   }
   if (a === 'backup') { backupUnduh(b); return; }
+  if (a === 'restore') { $('#rsFile').click(); return; }
   if (a === 'fmt') { fmt(b.dataset.f); return; }
   if (a === 'imgpanel') { var pn = $('#ipn'); pn.hidden = !pn.hidden; if (!pn.hidden) $('#ip_url').focus(); return; }
   if (a === 'imgins') { insImg(); return; }
@@ -2004,6 +2050,7 @@ $('#ac').addEventListener('click', function (e) {
 });
 $('#ac').addEventListener('change', function (e) {
   var t = e.target;
+  if (t.id === 'rsFile') { if (t.files[0]) pulihkan(t.files[0]); t.value = ''; return; }
   if (t.form && /^(set|post|svc|tab|acc|pset|kar|rp)$/.test(t.form.dataset.form || '')) A.dirty = true;
   if (t.name === 'tipe') {
     var cur = $('#f_isi'), row = $('#isiRow');
