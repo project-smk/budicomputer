@@ -1399,7 +1399,7 @@ function adminSoft() {
   var n = ac.querySelector('.ptw'); if (n) { n.scrollLeft = px; n.scrollTop = py; }
 }
 function adminDraw(soft) {
-  var nav_ = [['set', 'Identitas & tampilan'], ['post', 'Postingan'], ['svc', 'Layanan'], ['stat', 'Statistik'], ['pres', 'Presensi'], ['tab', 'Menu tab'], ['acc', 'Akun']];
+  var nav_ = [['set', 'Identitas & tampilan'], ['post', 'Postingan'], ['svc', 'Layanan'], ['stat', 'Statistik'], ['pres', 'Presensi'], ['tab', 'Menu tab'], ['acc', 'Akun'], ['cfg', 'Setting']];
   var IC = {
     set: '<path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
     post: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
@@ -1407,13 +1407,14 @@ function adminDraw(soft) {
     stat: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     pres: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/>',
     tab: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
-    acc: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'
+    acc: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+    cfg: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>'
   };
   $('#side').innerHTML = nav_.map(function (x) {
     return '<button data-sec="' + x[0] + '"' + (A.sec === x[0] ? ' aria-current="true"' : '') + '><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[x[0]] + '</svg><span>' + x[1] + '</span></button>';
   }).join('');
   var h = A.d.mustChange ? '<div class="warn"><b>Ganti password sekarang.</b> Akun masih memakai password awal. Buka menu Akun (username juga bisa diganti).</div>' : '';
-  $('#ac').innerHTML = '<div class="pane' + (soft ? '' : ' anim') + '">' + h + ({set: secSet, post: secPost, svc: secSvc, stat: secStat, pres: secPres, tab: secTab, acc: secAcc}[A.sec])() + '</div>';
+  $('#ac').innerHTML = '<div class="pane' + (soft ? '' : ' anim') + '">' + h + ({set: secSet, post: secPost, svc: secSvc, stat: secStat, pres: secPres, tab: secTab, acc: secAcc, cfg: secCfg}[A.sec])() + '</div>';
 }
 function secSet() {
   var s = A.d.settings;
@@ -1578,6 +1579,64 @@ function secTab() {
         '<button class="bt" data-act="up" data-id="' + esc(t.id) + '"' + (i === 0 ? ' disabled' : '') + '>Naik</button><button class="bt" data-act="down" data-id="' + esc(t.id) + '"' + (i === n - 1 ? ' disabled' : '') + '>Turun</button>' +
         '<button class="bt" data-act="edittab" data-id="' + esc(t.id) + '">Ubah</button><button class="bt dng" data-act="deltab" data-id="' + esc(t.id) + '">Hapus</button></div></div>';
     }).join('');
+}
+function secCfg() {
+  return '<div class="ph2"><h2>Setting</h2></div><section class="sbox"><h3>Backup lengkap</h3>' +
+    '<p class="meta">Unduh seluruh isi web dalam satu file JSON: postingan, layanan, menu tab, pengaturan, statistik, akun, data presensi, beserta file gambarnya.</p>' +
+    '<div class="fg"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bkFoto" checked> Sertakan foto selfie presensi</label>' +
+    '<small>Foto yang banyak membuat file besar dan prosesnya lebih lama.</small></div>' +
+    '<div class="fg"><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bkRahasia"> Sertakan password admin dan PIN presensi</label>' +
+    '<small>Jika dicentang, password terbaca langsung di dalam file. Simpan file di tempat yang aman.</small></div>' +
+    '<button type="button" class="btn" data-act="backup"' + (A.bkBusy ? ' disabled' : '') + '>' + (A.bkBusy ? 'Backup sedang berjalan…' : 'Unduh backup JSON') + '</button></section>';
+}
+/* kumpulkan semua tautan gambar: kolom gambar, gambar di dalam teks/HTML, dan tautan Drive */
+function backupTautan(data, denganFoto) {
+  var set = {};
+  function tambah(u) { u = url(String(u || '').trim()); if (/^https?:/i.test(u)) set[u] = 1; }
+  Object.keys(data).forEach(function (sheet) {
+    data[sheet].forEach(function (r) {
+      var kunci = sheet === 'Settings' ? String(r.key) : '';
+      Object.keys(r).forEach(function (k) {
+        var v = String(r[k]), m;
+        if (k === 'foto' || k === 'foto_pulang') { if (denganFoto) tambah(v); return; }
+        if (k === 'gambar' || (k === 'value' && /^(logo_url|hero_image)$/.test(kunci))) { tambah(v); return; }
+        var re = /\[\[gambar:\s*([^|\]\s]+)|<img[^>]+src\s*=\s*["']([^"']+)/gi;
+        while ((m = re.exec(v))) tambah(m[1] || m[2]);
+        (v.match(/https?:\/\/[^\s"'<>|\[\]()]+/g) || []).forEach(function (u) {
+          if (/googleusercontent\.com|drive\.google\.com\/(file|open|uc|thumbnail)|\.(jpe?g|png|webp|gif|svg)(\?|$)/i.test(u)) tambah(u);
+        });
+      });
+    });
+  });
+  return Object.keys(set);
+}
+function backupUnduh(btn) {
+  if (A.bkBusy) return;
+  var rahasia = $('#bkRahasia').checked, denganFoto = $('#bkFoto').checked;
+  A.bkBusy = true; btn.disabled = true; btn.textContent = 'Mengambil data…';
+  function label(t) { var b = $('#ac [data-act="backup"]'); if (b) b.textContent = t; }
+  guard(adm('backup', {rahasia: rahasia}).catch(function (e) {
+    throw msg(e) === 'Aksi tidak dikenal.' ? new Error('Server belum diperbarui. Pasang Code.js terbaru lalu deploy versi baru.') : e;
+  })).then(function (d) {
+    var urls = backupTautan(d.data, denganFoto);
+    d.gambar = [];
+    function ambil(i) {
+      if (i >= urls.length) return d;
+      label('Mengambil gambar ' + (i + 1) + ' dari ' + urls.length + '…');
+      var bagian = urls.slice(i, i + 3);
+      function minta() { return adm('backupGambar', {urls: bagian}); }
+      return guard(minta().catch(minta)).then(function (l) { d.gambar = d.gambar.concat(l); return ambil(i + 3); });
+    }
+    return ambil(0);
+  }).then(function (d) {
+    var gagal = d.gambar.filter(function (g) { return g.gagal; }).length;
+    var link = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(d)], {type: 'application/json'}));
+    link.href = u;
+    link.download = 'backup-web-' + d.dibuat.slice(0, 19).replace('T', '_').replace(/:/g, '-') + '.json';
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    toast('Backup diunduh: ' + (d.gambar.length - gagal) + ' gambar' + (gagal ? ', ' + gagal + ' gagal diambil.' : '.'), gagal ? 1 : 0);
+  }).catch(function () {}).then(function () { A.bkBusy = false; if (A.sec === 'cfg' && !$('#admin').hidden) adminRender(); });
 }
 function secAcc() {
   return '<div class="ph2"><h2>Akun</h2></div><p class="meta">Masuk sebagai <b>' + esc(A.d.username) + '</b></p><form data-form="acc" autocomplete="off">' +
@@ -1904,6 +1963,7 @@ $('#ac').addEventListener('click', function (e) {
     });
     return;
   }
+  if (a === 'backup') { backupUnduh(b); return; }
   if (a === 'fmt') { fmt(b.dataset.f); return; }
   if (a === 'imgpanel') { var pn = $('#ipn'); pn.hidden = !pn.hidden; if (!pn.hidden) $('#ip_url').focus(); return; }
   if (a === 'imgins') { insImg(); return; }
